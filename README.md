@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="#what-fixfirst-does">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#run-fixfirst">Run FixFirst</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#data-and-sources">Data and sources</a>
@@ -24,6 +25,12 @@ FixFirst compares the upfront price and estimated cost per year of keeping or re
 | **Prices and sources** | Open the original listings, see when prices were checked, and view component prices separately. |
 | **Shops in Mumbai** | Browse the branch directory or search by neighbourhood, PIN, or location. Use Google Maps for directions and broader search. |
 | **Accounts** | Sign up or sign in before browsing the catalogue. Save your selected phone when using an HTTPS FixFirst API. |
+
+## Screenshots
+
+| Home | Compare | Shops |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" alt="FixFirst home screen with brand and repair shortcuts" width="250"> | <img src="docs/screenshots/compare.png" alt="Galaxy S23 display repair, refurbished, and new phone price comparison" width="250"> | <img src="docs/screenshots/shops.png" alt="Mumbai shop search and branch directory" width="250"> |
 
 ## Run FixFirst
 
