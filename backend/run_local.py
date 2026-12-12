@@ -6,6 +6,8 @@ from urllib.request import urlopen
 
 import uvicorn
 
+from run_api import load_settings
+
 
 def is_fixfirst(url: str) -> bool:
     try:
@@ -22,6 +24,7 @@ def is_fixfirst(url: str) -> bool:
 
 
 def serve() -> int:
+    load_settings()
     host = "127.0.0.1"
     for port in range(8000, 8010):
         url = f"http://{host}:{port}"

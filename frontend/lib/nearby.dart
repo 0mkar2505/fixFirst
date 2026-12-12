@@ -34,11 +34,13 @@ class MumbaiShopFinder extends StatefulWidget {
     super.key,
     required this.phone,
     required this.issue,
+    required this.liveSearchAvailable,
     required this.loadShops,
     required this.privacyUri,
   });
-  final String phone;
-  final String issue;
+  final String? phone;
+  final String? issue;
+  final Future<bool> Function() liveSearchAvailable;
   final Uri privacyUri;
   final Future<Map<String, dynamic>> Function(
     String area,
@@ -61,6 +63,14 @@ const branches = [
         'https://www.cashify.in/offline-stores/cashify-store-andheri-in-mumbai',
   ),
   (
+    name: 'Cashify · Andheri Metro',
+    area: 'Andheri East',
+    pin: '',
+    address: 'Ground floor, Andheri Railway & Metro Station',
+    source:
+        'https://www.cashify.in/offline-stores/cashify-store-andheri-metro-in-mumbai',
+  ),
+  (
     name: 'Cashify · Ghatkopar Metro',
     area: 'Ghatkopar Metro',
     pin: '400086',
@@ -68,16 +78,74 @@ const branches = [
     source:
         'https://www.cashify.in/offline-stores/cashify-store-ghatkopar-metro-in-mumbai',
   ),
+  (
+    name: 'Cashify · Borivali West',
+    area: 'Borivali West',
+    pin: '400092',
+    address: 'Shop 4, Radheshyam Complex, Dattapada Road',
+    source:
+        'https://www.cashify.in/offline-stores/cashify-store-borivali-store-in-mumbai',
+  ),
+  (
+    name: 'Cashify · Chembur',
+    area: 'Chembur',
+    pin: '',
+    address: 'Shop 9, Maitri Park, Sion–Trombay Road',
+    source:
+        'https://app.cashify.in/offline-stores/cashify-store-chembur-in-mumbai',
+  ),
+  (
+    name: 'Cashify · Parel',
+    area: 'Parel',
+    pin: '400008',
+    address: 'Shop 2, Khatri Mansion, Dr R. K. Shirodkar Marg',
+    source:
+        'https://www.cashify.in/offline-stores/cashify-store-parel-in-mumbai',
+  ),
+  (
+    name: 'Cashify · Sion Circle',
+    area: 'Sion East',
+    pin: '400022',
+    address: 'Shop 6, Shivam, Rani Laxmibai Chowk',
+    source:
+        'https://app.cashify.in/offline-stores/cashify-store-sion-circle-in-mumbai',
+  ),
+  (
+    name: 'Cashify · Inorbit Mall Vashi',
+    area: 'Vashi',
+    pin: '400703',
+    address: 'Ground floor, Inorbit Mall, Sector 30A',
+    source:
+        'https://www.cashify.in/offline-stores/cashify-store-inorbit-mall-vashi-in-mumbai',
+  ),
 ];
 
 class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
   final areaInput = TextEditingController();
+  bool liveSearch = false;
   String area = '';
   String kind = 'repair';
   ShopCoordinates? coordinates;
   String? locationMessage;
   bool locating = false;
   Future<Map<String, dynamic>>? results;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLiveSearch();
+  }
+
+  Future<void> _checkLiveSearch() async {
+    try {
+      final available = await widget.liveSearchAvailable();
+      if (mounted) setState(() => liveSearch = available);
+    } on Exception {
+      // The Maps link works while the API is starting or offline.
+    } on StateError {
+      // Older local API processes do not serve the status endpoint.
+    }
+  }
 
   @override
   void didUpdateWidget(covariant MumbaiShopFinder oldWidget) {
@@ -88,6 +156,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
   }
 
   void search() {
+    if (!liveSearch) return;
     setState(() {
       results = widget.loadShops(area, kind, coordinates);
     });
@@ -140,7 +209,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
         areaInput.clear();
         locationMessage =
             'Using your approximate location. Enter a neighbourhood or PIN to switch back.';
-        results = widget.loadShops(area, kind, coordinates);
+        results = liveSearch ? widget.loadShops(area, kind, coordinates) : null;
       });
     } catch (_) {
       if (mounted)
@@ -167,14 +236,17 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final areaFilter = area.toLowerCase();
+    final areaFilter = area.toLowerCase().replaceAll(RegExp(r'[,]+'), ' ');
+    final terms = areaFilter
+        .split(RegExp(r'\s+'))
+        .where((term) => term.isNotEmpty && term != 'mumbai');
     final matches = branches
         .where(
-          (branch) =>
-              areaFilter.isEmpty ||
-              areaFilter == 'mumbai' ||
-              branch.area.toLowerCase().contains(areaFilter) ||
-              branch.pin == areaFilter,
+          (branch) => terms.every(
+            '${branch.name} ${branch.area} ${branch.address} ${branch.pin}'
+                .toLowerCase()
+                .contains,
+          ),
         )
         .toList();
     final location = coordinates != null
@@ -182,7 +254,13 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
         : area.isEmpty
         ? 'Mumbai'
         : (areaFilter.contains('mumbai') ? area : '$area, Mumbai');
-    final device = widget.phone.split(' · ').first;
+    final device = widget.phone?.split(' · ').first;
+    final searchTerms = [
+      kind == 'repair' ? 'mobile phone repair' : 'refurbished phone stores',
+      if (device != null) device,
+      if (kind == 'repair' && widget.issue != null) widget.issue!,
+      'near $location',
+    ].join(' ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -192,7 +270,9 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
               children: [
+                Text('Find nearby shops', style: text.titleMedium),
                 TextField(
                   controller: areaInput,
                   enabled: !locating,
@@ -227,7 +307,6 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Semantics(liveRegion: true, child: Text(message)),
                   ),
-                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -249,26 +328,32 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
                     ),
                   ],
                 ),
-                Wrap(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 8,
                   children: [
-                    FilledButton.icon(
-                      onPressed: locating ? null : search,
-                      icon: const Icon(Icons.search),
-                      label: const Text('Search shops'),
-                    ),
+                    if (liveSearch)
+                      FilledButton.icon(
+                        onPressed: locating ? null : search,
+                        icon: const Icon(Icons.search),
+                        label: const Text('Search in FixFirst'),
+                      ),
                     Link(
-                      uri: mapsSearch(
-                        kind == 'repair'
-                            ? 'phone repair $device ${widget.issue} near $location'
-                            : 'refurbished phone stores $device near $location',
-                      ),
+                      uri: mapsSearch(searchTerms),
                       target: LinkTarget.blank,
-                      builder: (context, followLink) => OutlinedButton.icon(
-                        onPressed: followLink,
-                        icon: const Icon(Icons.map_outlined),
-                        label: const Text('Open Maps'),
-                      ),
+                      builder: (context, followLink) => liveSearch
+                          ? OutlinedButton.icon(
+                              onPressed: followLink,
+                              icon: const Icon(Icons.open_in_new_rounded),
+                              iconAlignment: IconAlignment.end,
+                              label: const Text('Search Google Maps'),
+                            )
+                          : FilledButton.icon(
+                              onPressed: followLink,
+                              icon: const Icon(Icons.open_in_new_rounded),
+                              iconAlignment: IconAlignment.end,
+                              label: const Text('Search Google Maps'),
+                            ),
                     ),
                   ],
                 ),
@@ -295,7 +380,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
                 final data = snapshot.requireData;
                 if (data['status'] == 'unconfigured') {
                   return const Text(
-                    'Live results are unavailable. Try Maps or the branch directory.',
+                    'Search Google Maps for current shop listings.',
                   );
                 }
                 final shops = (data['shops'] as List)
@@ -310,7 +395,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
             ),
           ),
         const SizedBox(height: 18),
-        Text('Branch directory', style: text.titleLarge),
+        Text('Branch directory (${matches.length})', style: text.titleLarge),
         if (matches.isNotEmpty)
           Text(
             'Call to confirm stock or request a quote.',
@@ -319,7 +404,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
         const SizedBox(height: 8),
         if (matches.isEmpty)
           const Text(
-            'No branches in this pilot list match your search. Use Google Maps to look for more shops.',
+            'No directory branches match this area. Search Google Maps for more shops.',
           )
         else
           for (final branch in matches)
@@ -337,11 +422,16 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
                     child: const Icon(Icons.storefront_outlined, size: 20),
                   ),
                   title: Text(branch.name, style: text.titleMedium),
-                  subtitle: Text('${branch.address} · ${branch.pin}'),
+                  subtitle: Text(
+                    [
+                      branch.address,
+                      if (branch.pin.isNotEmpty) branch.pin,
+                    ].join(' · '),
+                  ),
                   onTap: openStore,
                   trailing: Link(
                     uri: mapsSearch(
-                      '${branch.name}, ${branch.address}, Mumbai ${branch.pin}',
+                      '${branch.name}, ${branch.address}, ${branch.area}, Mumbai ${branch.pin}',
                     ),
                     target: LinkTarget.blank,
                     builder: (context, openMap) => IconButton(
@@ -427,6 +517,15 @@ class _ShopMap extends StatelessWidget {
       child: SizedBox(
         height: 260,
         child: GoogleMap(
+          style: '''
+          [
+            {"elementType":"geometry","stylers":[{"color":"#182323"}]},
+            {"elementType":"labels.text.fill","stylers":[{"color":"#bcd2cb"}]},
+            {"elementType":"labels.text.stroke","stylers":[{"color":"#182323"}]},
+            {"featureType":"road","elementType":"geometry","stylers":[{"color":"#354b48"}]},
+            {"featureType":"water","elementType":"geometry","stylers":[{"color":"#142c39"}]}
+          ]
+          ''',
           key: ValueKey(
             markers.map((marker) => marker.markerId.value).join('|'),
           ),

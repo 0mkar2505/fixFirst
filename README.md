@@ -1,45 +1,109 @@
-# FixFirst
+<p align="center">
+  <img src="docs/fixfirst-logo.png" alt="FixFirst app icon" width="96">
+</p>
 
-FixFirst helps you compare repairing a smartphone, buying it refurbished, or buying a new replacement. The web app runs locally in Flutter and uses FastAPI and SQLite for its catalogue and comparisons.
+<h1 align="center">FixFirst</h1>
 
-## Run on Windows
+<p align="center"><strong>Repair your phone, buy refurbished, or replace it with a new one.</strong></p>
 
-Double-click `Run-FixFirst.cmd` or run `.\Run-FixFirst.cmd` from the project folder. Open the address printed in the terminal, usually [http://127.0.0.1:8000](http://127.0.0.1:8000). Running the launcher again opens the active FixFirst instance. If another app is using port 8000, FixFirst tries the next available port. Press Ctrl+C in the server terminal to stop.
+<p align="center">
+  <a href="#what-fixfirst-does">Features</a> ·
+  <a href="#run-fixfirst">Run FixFirst</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#data-and-sources">Data and sources</a>
+</p>
 
-A fresh checkout needs Flutter and `uv`. The launcher looks for the installed FixFirst SDK or `flutter` on PATH, restores the locked dependencies as needed, and builds the website on first run. Use `.\Run-FixFirst.cmd --rebuild` after editing the Flutter code.
+## What FixFirst does
 
-To set up the backend with pip, use Python 3.13 and run these commands from the project root. The launcher uses the environment created here. Flutter is still needed for the web build.
+FixFirst compares the upfront price and estimated cost per year of keeping or replacing a smartphone. Choose a phone, storage option, and repair issue to see dated repair estimates and replacement listings.
+
+| Feature | What you can do |
+| --- | --- |
+| **Phone catalogue** | Search by brand, model, or storage and browse issues with pricing coverage. |
+| **Repair comparison** | Compare upfront and annual costs. Enter a shop’s installed repair quote or adjust the estimated repair lifespan. |
+| **Prices and sources** | Open the original listings, see when prices were checked, and view component prices separately. |
+| **Shops in Mumbai** | Browse the branch directory or search by neighbourhood, PIN, or location. Use Google Maps for directions and broader search. |
+| **Accounts** | Sign up or sign in before browsing the catalogue. Save your selected phone when using an HTTPS FixFirst API. |
+
+## Run FixFirst
+
+The instructions below are for **Windows PowerShell** and a USB-connected Android phone. Install Python **3.13**, Flutter, and the Android SDK with Platform Tools. Use a Supabase project with the **Email** authentication provider enabled.
+
+### Configure your environment
+
+From the repository root, create your local environment file if you do not already have one.
 
 ```powershell
-python -m venv backend/.venv
-.\backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\Run-FixFirst.cmd
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-## Try the pilot
+| Setting | Where to get it |
+| --- | --- |
+| `SUPABASE_URL` | Your Supabase project URL from **Connect**. Required for app sign-in. |
+| `SUPABASE_PUBLISHABLE_KEY` | The project’s publishable key. Required for app sign-in. |
+| `DATABASE_URL` | The Postgres URI from **Connect → Session pooler**. Set it to use your Supabase database. A blank value uses local SQLite. |
+| `GOOGLE_PLACES_API_KEY` | Optional server-side **Places API (New)** key for live in-app shop search. Google Maps links work without it. |
+| `FIXFIRST_BRANCH_OFFERS_FILE` | Optional path to a JSON file containing dated branch quotes or pickup confirmations. |
 
-Select a **Brand** first, then **Phone and storage**. The catalogue covers Apple, Google, Nothing, OnePlus, Redmi, Samsung, and Vivo. Some models have only one sourced option so far. Missing prices are marked on the comparison.
+Keep `.env` private. Only the project URL and publishable key go into the Flutter build. If email confirmation is enabled, follow the confirmation link before signing in. Supabase’s default mailer is limited to project team addresses. [Supabase email delivery](https://supabase.com/docs/guides/auth/auth-smtp) · [Google Places API setup](https://developers.google.com/maps/documentation/places/web-service/get-api-key)
 
-1. Choose **Samsung Galaxy S23 · 128 GB** and **Broken display** to compare dated published prices. Turn on the one-year switch to see what a shorter repair life does to cost per year.
-2. Compare published display and battery prices for **iPhone 14** and **iPhone 15**, or display prices for **Galaxy S24**. All three are 128 GB variants. The **iPhone 13** battery comparison is a labeled example.
-3. Select **Find shops** from the bottom navigation and enter `400058` for the Andheri West branch. Open Google Maps to look for additional shops. Use **Compare** to return to your phone and issue.
+### Start the backend
 
-The project runs without paid credentials. In-app Places results require a backend Google Places key. Ranking confirmed local prices also requires seller records. Setup details and test commands are in [MEMORY.md](MEMORY.md).
+Run these commands in PowerShell from the repository root. Create the virtual environment and install dependencies on first setup.
 
-The issue menu is model-specific. The expanded iPhone and Galaxy coverage includes rear glass, charging, camera, earpiece, loudspeaker, and button faults where a provider publishes a price. When a component has a separate listing, it appears under **Parts only** and stays out of the repair cost ranking.
+```powershell
+python -m venv backend\.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\backend\.venv\Scripts\python.exe .\backend\run_api.py
+```
 
-Select **Use a repair quote** to compare your own installed total with the published replacement prices. **Edit repair quote** lets you change it or return to the published estimate. The quote applies to the selected phone and issue for the current session.
+Keep the terminal open. Check [API health](http://127.0.0.1:8000/health) or open the [API reference](http://127.0.0.1:8000/docs). On startup, FastAPI imports the catalogue into the configured database.
 
-The broken-display comparison now has prices across all three options for Pixel 8, OnePlus Nord 3, Nothing Phone (2a), Vivo V29, and Redmi 13 5G. Several refurbished listings are out of stock and appear for reference without an annual cost or ranking.
+### Start the Android app
 
-## Android development
+Connect the phone and enable USB debugging. In a **second** PowerShell window, run the following from the repository root. The commands use Flutter and ADB from PATH or from the Windows installation paths shown.
 
-The same Flutter app has an Android target. With the Android SDK installed, start the Windows backend and run `flutter run` from `frontend` on an Android emulator. The debug build can reach Windows at `10.0.2.2:8000`. For a USB-connected phone, use `adb reverse tcp:8000 tcp:8000` and `flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8000`. A release build should use its deployed HTTPS API URL.
+```powershell
+$flutter = if (Get-Command flutter -ErrorAction SilentlyContinue) {
+  'flutter'
+} else {
+  "$env:LOCALAPPDATA\FixFirstFlutterSDK\bin\flutter.bat"
+}
+$adb = if (Get-Command adb -ErrorAction SilentlyContinue) {
+  'adb'
+} else {
+  "$env:LOCALAPPDATA\Android\sdk\platform-tools\adb.exe"
+}
 
-## Hosting and Maps
+$flags = @(Get-Content .env | Where-Object {
+  $_ -match '^SUPABASE_(URL|PUBLISHABLE_KEY)=\S'
+} | ForEach-Object { "--dart-define=$_" })
+if ($flags.Count -ne 2) { throw 'Fill in the Supabase URL and publishable key in .env.' }
 
-The root Dockerfile builds the web bundle and serves it and FastAPI on one origin. Build with `docker build -t fixfirst .` and run it with `docker run --rm -p 8000:8000 fixfirst`. An HTTPS container host can set `PORT` for the service. With no credentials, the app still compares prices and opens external Maps links.
+& $adb reverse tcp:8000 tcp:8000
+Set-Location frontend
+& $flutter pub get
+& $flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8000 @flags
+```
 
-- Set `GOOGLE_PLACES_API_KEY` on the server to enable in-app shop results. Use a restricted Places API key and set a request quota in Google Cloud.
-- For an embedded web map, load the Maps JavaScript API in `frontend/web/index.html` before Flutter bootstrap with an HTTP-referrer-restricted browser key. Add `--dart-define=SHOW_SHOP_MAP=true` to the web build only when that key is configured. The Android target uses `GOOGLE_MAPS_ANDROID_KEY` at build time with the same Flutter flag and an Android-app-restricted key.
-- Set `FIXFIRST_BRANCH_OFFERS_FILE` to operator-supplied or seller-supplied stock and quote confirmations. See [MEMORY.md](MEMORY.md) for the format. Without confirmations, branches show a contact prompt.
+If Flutter lists multiple devices, choose your Android phone. Open FixFirst and sign in. For the browser app, the Windows launcher `.\Run-FixFirst.cmd --rebuild` builds and serves the web bundle. It uses the root `.env` and requires Flutter and either the existing Python environment or `uv`.
+
+### Deploy the API
+
+Use [the backend Dockerfile](backend/Dockerfile) with `backend/` as the Docker build context. Add the environment variables in the hosting service, set the health check to `/health`, and use the deployed HTTPS URL as Flutter’s `API_BASE_URL`. The API-only container requires Postgres.
+
+## Architecture
+
+| Layer | Technology | Purpose |
+| --- | --- | --- |
+| Client | Flutter and Dart | Android and browser interface for discovery, comparisons, shops, and accounts. |
+| API | FastAPI and SQLModel | Catalogue queries, price comparisons, branch lookup, and saved selections. |
+| Storage | Supabase Postgres or SQLite | Device variants, dated price snapshots, replacements, and saved phone selections. |
+| Authentication | Supabase Auth | Email and password sign-up, sign-in, and sessions. |
+| Location | Google Maps and Places API (New) | Maps links and optional live search in the app. |
+
+## Data and sources
+
+The [catalogue inputs](backend/data/) include dated price snapshots, parts listings, and replacement options. The app compares full repair estimates and whole-device prices. Individual parts, out-of-stock listings, and illustrative examples are labeled separately.
+
+Prices and availability reflect the source and date shown in the app. Providers confirm installed totals, warranty, stock, and pickup availability. Environmental comparisons cite lifecycle evidence where available.

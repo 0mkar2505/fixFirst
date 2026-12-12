@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!main.py
+!nearby.py
+!pilot.py
+!catalogue_csv.py
+!supabase-ca.crt
+!data/
+!data/*.csv

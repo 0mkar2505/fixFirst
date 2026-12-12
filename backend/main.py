@@ -1,15 +1,28 @@
 from contextlib import asynccontextmanager
+from collections import defaultdict
 from fractions import Fraction
+from os import getenv
 from pathlib import Path
+from typing import Annotated
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Query
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.dialects.sqlite import insert
+from pydantic import BaseModel, Field as InputField
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.schema import CreateSchema
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
-from pilot import ADDITIONAL_VARIANTS, ISSUE_DETAILS, expanded_prices, fault_prices, load_published_prices, lowest_projected_cost, published_prices
+from pilot import ADDITIONAL_VARIANTS, ISSUE_DETAILS, PublishedPrice, expanded_prices, fault_prices, load_published_prices, lowest_projected_cost, published_prices
 from nearby import router as nearby_router
+from catalogue_csv import catalogue_records
 
 
 class Variant(SQLModel, table=True):
@@ -43,10 +56,104 @@ class Offer(SQLModel, table=True):
     sample_date: str
 
 
+class SavedPhone(SQLModel, table=True):
+    user_id: UUID = Field(primary_key=True)
+    variant_id: str = Field(foreign_key="variant.id")
+    issue_id: str | None = None
+
+
+class PhoneSelection(BaseModel):
+    variant_id: str = InputField(min_length=1, max_length=128)
+    issue_id: str | None = InputField(default=None, min_length=1, max_length=128)
+
+
+class SavedPhoneView(PhoneSelection):
+    name: str
+
+
 root = Path(__file__).resolve().parent
-engine = create_engine(f"sqlite:///{(root / 'fixfirst.sqlite3').as_posix()}")
+CATALOGUE_SCHEMA = "fixfirst"
+
+
+def database_engine():
+    configured = getenv("DATABASE_URL")
+    if not configured:
+        if getenv("FIXFIRST_REQUIRE_POSTGRES") == "1":
+            raise RuntimeError("DATABASE_URL is required for the hosted API.")
+        return create_engine(f"sqlite:///{(root / 'fixfirst.sqlite3').as_posix()}")
+    url = make_url(configured)
+    if url.drivername in {"postgres", "postgresql", "postgresql+psycopg"}:
+        if url.host not in {"localhost", "127.0.0.1", "::1", None} and "sslmode" not in url.query:
+            ca = (
+                str(root / "supabase-ca.crt")
+                if url.host.endswith(".pooler.supabase.com")
+                else "system"
+            )
+            url = url.update_query_dict({"sslmode": "verify-full", "sslrootcert": ca})
+        return create_engine(
+            url.set(drivername="postgresql+psycopg"),
+            pool_pre_ping=True,
+            execution_options={"schema_translate_map": {None: CATALOGUE_SCHEMA}},
+            connect_args={"prepare_threshold": None},
+        )
+    raise ValueError("DATABASE_URL must be a PostgreSQL connection URL.")
+
+
+engine = database_engine()
 sample_variant = "galaxy-s23-128gb"
 iphone = "iphone-13-128gb"
+
+
+def insert_for(session: Session):
+    return postgres_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+
+
+def store_catalogue(session: Session, records, *, update_prices=False):
+    rows_by_type = defaultdict(list)
+    for record in records:
+        rows_by_type[type(record)].append(record.model_dump())
+    insert = insert_for(session)
+    for model, rows in rows_by_type.items():
+        keys = [column.name for column in model.__table__.primary_key]
+        update = update_prices and model is PublishedPrice
+        if update:
+            rows = list({tuple(row[key] for key in keys): row for row in rows}.values())
+        for offset in range(0, len(rows), 75):
+            statement = insert(model).values(rows[offset:offset + 75])
+            if update:
+                changes = {key: statement.excluded[key] for key in rows[0] if key not in keys}
+                statement = statement.on_conflict_do_update(index_elements=keys, set_=changes)
+            else:
+                statement = statement.on_conflict_do_nothing()
+            session.execute(statement)
+
+
+def profile_user(
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))],
+) -> UUID:
+    if auth is None:
+        raise HTTPException(401, "Sign in to access your profile.", headers={"WWW-Authenticate": "Bearer"})
+    url = getenv("SUPABASE_URL", "").strip().rstrip("/")
+    key = getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+    if not url.startswith("https://") or not key:
+        raise HTTPException(503, "Account service is not configured.")
+    try:
+        response = httpx.get(
+            f"{url}/auth/v1/user",
+            headers={"apikey": key, "Authorization": f"Bearer {auth.credentials}"},
+            timeout=5.0,
+        )
+    except httpx.RequestError as exc:
+        raise HTTPException(503, "Account service is unavailable.") from exc
+    if response.status_code in {401, 403}:
+        raise HTTPException(401, "Sign in again.", headers={"WWW-Authenticate": "Bearer"})
+    if response.status_code != 200:
+        raise HTTPException(503, "Account service is unavailable.")
+    try:
+        return UUID(response.json()["id"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(503, "Account service returned an invalid user.") from exc
+
 
 
 def pilot_examples():
@@ -80,7 +187,11 @@ def pilot_examples():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    SQLModel.metadata.create_all(engine)
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(719641950)"))
+            connection.execute(CreateSchema(CATALOGUE_SCHEMA, if_not_exists=True))
+        SQLModel.metadata.create_all(connection)
     with Session(engine) as session:
         variant = Variant(id=sample_variant, name="Samsung Galaxy S23 · 128 GB")
         issue = Issue(
@@ -109,8 +220,9 @@ async def lifespan(app: FastAPI):
                 assumption="Assumes the selected repair resolves the fault.",
             ))
         fixtures.extend(new_prices)
-        for record in fixtures:
-            session.execute(insert(type(record)).values(**record.model_dump()).on_conflict_do_nothing())
+        store_catalogue(session, fixtures)
+        existing_ids = set(session.exec(select(Variant.id)))
+        store_catalogue(session, catalogue_records(Variant, Issue, existing_ids), update_prices=True)
         session.commit()
     yield
 
@@ -119,24 +231,84 @@ app = FastAPI(title="FixFirst", lifespan=lifespan)
 app.include_router(nearby_router)
 app.add_middleware(
     CORSMiddleware, allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
-    allow_methods=["GET"],
+    allow_methods=["GET", "PUT"], allow_headers=["Authorization", "Content-Type"],
 )
 
 
-@app.get("/api/v1/variants")
-def variants(q: str = ""):
+@app.get("/health")
+def health():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Database unavailable.") from None
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/profile/phone")
+def get_saved_phone(user_id: Annotated[UUID, Depends(profile_user)]) -> SavedPhoneView | None:
     with Session(engine) as session:
-        matches = session.exec(select(Variant).order_by((Variant.id == sample_variant).desc(), Variant.name)).all()
+        phone = session.get(SavedPhone, user_id)
+        if phone is None:
+            return None
+        variant = session.get(Variant, phone.variant_id)
+        if variant is None:
+            return None
+        return SavedPhoneView(variant_id=phone.variant_id, issue_id=phone.issue_id, name=variant.name)
+
+
+@app.put("/api/v1/profile/phone")
+def save_phone(
+    selection: PhoneSelection,
+    user_id: Annotated[UUID, Depends(profile_user)],
+) -> SavedPhoneView:
+    with Session(engine) as session:
+        variant = session.get(Variant, selection.variant_id)
+        if variant is None or (
+            selection.issue_id is not None
+            and session.get(Issue, (selection.variant_id, selection.issue_id)) is None
+        ):
+            raise HTTPException(404, "Unknown phone or issue.")
+        values = selection.model_dump()
+        saved = SavedPhoneView(**values, name=variant.name)
+        insert = insert_for(session)(SavedPhone).values(user_id=user_id, **values)
+        session.execute(insert.on_conflict_do_update(index_elements=["user_id"], set_=values))
+        session.commit()
+        return saved
+
+
+@app.get("/api/v1/variants")
+def variants(q: str = "", variant_id: str | None = Query(default=None, max_length=128)):
+    with Session(engine) as session:
+        query = select(Variant).order_by((Variant.id == sample_variant).desc(), Variant.name)
+        if variant_id is not None:
+            query = query.where(Variant.id == variant_id)
+        matches = session.exec(query).all()
+        latest = {}
+        if variant_id is None:
+            for phone, issue, kind, amount, status in session.exec(
+                select(PublishedPrice.variant_id, PublishedPrice.issue_id, PublishedPrice.kind,
+                       PublishedPrice.price_paise, PublishedPrice.status)
+                .where(PublishedPrice.kind.in_(("repair", "refurbished", "new")))
+                .order_by(PublishedPrice.checked_on.desc(), PublishedPrice.issue_id)
+            ):
+                latest.setdefault((phone, issue if kind == "repair" else None, kind), (amount, status))
+        priced_issues = {
+            (phone, issue) for (phone, issue, _), (amount, status) in latest.items()
+            if amount > 0 and status != "Out of stock"
+        }
+        issues_by_variant = {}
+        for issue in session.exec(select(Issue).order_by((Issue.id == "display").desc(), Issue.id)):
+            if (variant_id is not None or (issue.variant_id, None) in priced_issues
+                    or (issue.variant_id, issue.id) in priced_issues):
+                issues_by_variant.setdefault(issue.variant_id, []).append({"id": issue.id, "label": issue.label})
         return [
             {
                 "id": variant.id, "name": variant.name, "brand": variant.name.split()[0],
-                "issues": [
-                    {"id": issue.id, "label": issue.label}
-                    for issue in session.exec(select(Issue).where(Issue.variant_id == variant.id)
-                                              .order_by((Issue.id == "display").desc(), Issue.id))
-                ],
+                "issues": issues_by_variant.get(variant.id, []),
             }
-            for variant in matches if q.strip().casefold() in variant.name.casefold()
+            for variant in matches
+            if variant.id in issues_by_variant and q.strip().casefold() in variant.name.casefold()
         ]
 
 

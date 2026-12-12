@@ -93,12 +93,18 @@ def search_google(area: str, kind: Kind, key: str, coordinates: tuple[float, flo
         raise HTTPException(502, "Google Maps shop search is temporarily unavailable") from None
 
 
+@router.get("/status")
+def nearby_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"live_search": bool(os.getenv("GOOGLE_PLACES_API_KEY", "").strip())}
+
+
 @router.get("/shops")
 def nearby_shops(
     response: Response,
     kind: Kind,
-    variant_id: str = Query(min_length=1, max_length=100),
-    issue_id: str = Query(min_length=1, max_length=60),
+    variant_id: str | None = Query(default=None, min_length=1, max_length=100),
+    issue_id: str | None = Query(default=None, min_length=1, max_length=60),
     area: str = Query(default="", max_length=60),
     latitude: float | None = Query(default=None, ge=18.88, le=19.33),
     longitude: float | None = Query(default=None, ge=72.76, le=73.12),
@@ -110,7 +116,7 @@ def nearby_shops(
     if not key:
         return {"status": "unconfigured", "shops": []}
 
-    offers = branch_offers()
+    offers = branch_offers() if variant_id and (issue_id or kind == "refurbished") else []
     coordinates = (round(latitude, 3), round(longitude, 3)) if latitude is not None else None
     places = search_google(" ".join(area.split()), kind, key, coordinates)
     now = datetime.now(timezone.utc)

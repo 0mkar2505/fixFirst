@@ -28,6 +28,21 @@ ADDITIONAL_VARIANTS = {
 }
 
 ISSUE_DETAILS = {
+    "back-panel": ("Damaged back panel", "Back panel"),
+    "screen-glass": ("Cracked screen glass", "Screen glass"),
+    "frame": ("Damaged frame", "Frame"),
+    "motherboard": ("Motherboard fault", "Motherboard"),
+    "camera-lens-glass": ("Cracked camera lens glass", "Camera lens glass"),
+    "face-id": ("Face ID problem", "Face ID assembly"),
+    "front-camera": ("Front camera problem", "Front camera"),
+    "rear-camera": ("Rear camera problem", "Rear camera"),
+    "microphone": ("Microphone problem", "Microphone"),
+    "earpiece-flex": ("Earpiece flex fault", "Earpiece flex cable"),
+    "power-button-flex": ("Power button flex fault", "Power button flex cable"),
+    "fingerprint-sensor": ("Fingerprint sensor problem", "Fingerprint sensor"),
+    "sub-board": ("Sub-board fault", "Sub-board"),
+    "vibration-motor": ("Vibration problem", "Vibration motor"),
+    "volume-button": ("Volume button fault", "Volume button"),
     "display": ("Broken display", "Display assembly"),
     "battery": ("Weak battery", "Battery"),
     "back-glass": ("Cracked back glass", "Rear glass panel"),
@@ -198,24 +213,18 @@ def published_prices(variant_id: str):
 def load_published_prices(
     session: Session, variant_id: str, issue_id: str, assumed_life: dict[str, int],
 ):
+    # Whole-phone listings apply to every issue on this exact storage variant.
     records = session.exec(
         select(PublishedPrice)
-        .where(PublishedPrice.variant_id == variant_id, PublishedPrice.issue_id == issue_id)
-        .order_by(PublishedPrice.checked_on.desc())
+        .where(
+            PublishedPrice.variant_id == variant_id,
+            (PublishedPrice.issue_id == issue_id) | PublishedPrice.kind.in_(("refurbished", "new")),
+        )
+        .order_by(PublishedPrice.checked_on.desc(), (PublishedPrice.issue_id == issue_id).desc())
     )
     latest = {}
     for price in records:
         latest.setdefault(price.kind, price)
-
-    if "repair" in latest and issue_id != "display":
-        replacements = session.exec(
-            select(PublishedPrice)
-            .where(PublishedPrice.variant_id == variant_id, PublishedPrice.issue_id == "display",
-                   PublishedPrice.kind.in_(("refurbished", "new")))
-            .order_by(PublishedPrice.checked_on.desc())
-        )
-        for price in replacements:
-            latest.setdefault(price.kind, price)
 
     options = []
     for kind in ("repair", "refurbished", "new", "part"):

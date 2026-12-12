@@ -3,15 +3,32 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'account.dart';
 import 'nearby.dart';
 
-void main() => runApp(const FixFirstApp());
+part 'discovery.dart';
 
-const pine = Color(0xff225743);
-const paper = Color(0xfff5f6f0);
-const _ink = Color(0xff192a21);
-const _line = Color(0xffdce4da);
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  SupabaseClient? client;
+  try {
+    client = await configureAccounts();
+  } on Exception {
+    debugPrint('FixFirst could not initialize accounts.');
+  }
+  runApp(FixFirstApp(accounts: client));
+}
+
+const pine = Color(0xff81dfbf);
+const paper = Color(0xff0e1515);
+const _surface = Color(0xff182323);
+const _ink = Color(0xffe9f4ef);
+const _muted = Color(0xffa5b8b3);
+const _line = Color(0xff344744);
+const _onPine = Color(0xff07382c);
+const _tintedSurface = Color(0xff233f36);
 const names = {
   'repair': 'Repair',
   'refurbished': 'Refurbished',
@@ -47,16 +64,23 @@ Future<dynamic> readApi(String path) async {
 }
 
 class FixFirstApp extends StatelessWidget {
-  const FixFirstApp({super.key});
+  const FixFirstApp({super.key, this.accounts});
+  final SupabaseClient? accounts;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(seedColor: pine).copyWith(
-      primary: pine,
-      surface: Colors.white,
-      onSurface: _ink,
-      outlineVariant: _line,
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: pine,
+          brightness: Brightness.dark,
+        ).copyWith(
+          primary: pine,
+          onPrimary: _onPine,
+          surface: _surface,
+          onSurface: _ink,
+          onSurfaceVariant: _muted,
+          outlineVariant: _line,
+        );
     final theme = ThemeData(colorScheme: scheme);
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
@@ -90,7 +114,7 @@ class FixFirstApp extends StatelessWidget {
           centerTitle: false,
         ),
         cardTheme: CardThemeData(
-          color: Colors.white,
+          color: _surface,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -99,7 +123,7 @@ class FixFirstApp extends StatelessWidget {
           ),
         ),
         bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Colors.white,
+          backgroundColor: _surface,
           surfaceTintColor: Colors.transparent,
         ),
         inputDecorationTheme: InputDecorationTheme(
@@ -108,28 +132,145 @@ class FixFirstApp extends StatelessWidget {
           border: fieldBorder,
           enabledBorder: fieldBorder,
         ),
-        navigationBarTheme: const NavigationBarThemeData(
-          height: 66,
-          backgroundColor: Colors.white,
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          height: 68,
+          backgroundColor: _surface,
           surfaceTintColor: Colors.transparent,
-          indicatorColor: Color(0xffdcecdc),
+          indicatorColor: _tintedSurface,
+          iconTheme: WidgetStateProperty.resolveWith(
+            (states) => IconThemeData(
+              color: states.contains(WidgetState.selected) ? pine : _muted,
+            ),
+          ),
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: states.contains(WidgetState.selected) ? pine : _muted,
+            ),
+          ),
         ),
       ),
-      home: const ComparePage(),
+      home: _LaunchIntro(accounts: accounts),
     );
   }
 }
 
-class ComparePage extends StatefulWidget {
-  const ComparePage({super.key});
+class _LaunchIntro extends StatefulWidget {
+  const _LaunchIntro({required this.accounts});
+  final SupabaseClient? accounts;
 
   @override
-  State<ComparePage> createState() => _ComparePageState();
+  State<_LaunchIntro> createState() => _LaunchIntroState();
 }
 
-class _ComparePageState extends State<ComparePage> {
-  int destination = 0;
-  String profileName = '';
+class _LaunchIntroState extends State<_LaunchIntro>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1050),
+  );
+  late final Animation<double> _fade = _intro.drive(
+    Tween(
+      begin: 1.0,
+      end: 0.0,
+    ).chain(CurveTween(curve: const Interval(.72, 1, curve: Curves.easeInOut))),
+  );
+  bool _introScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _intro.value = 1;
+    } else if (!_introScheduled && !_intro.isCompleted) {
+      _introScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_intro.isCompleted) _intro.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _intro,
+    child: _AccountGate(client: widget.accounts),
+    builder: (context, home) {
+      final finished = _intro.isCompleted;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeSemantics(
+            excluding: !finished,
+            child: IgnorePointer(ignoring: !finished, child: home),
+          ),
+          if (!finished)
+            FadeTransition(
+              opacity: _fade,
+              child: const RepaintBoundary(
+                child: ColoredBox(
+                  color: Color(0xff173f31),
+                  child: Center(
+                    child: Text(
+                      'FixFirst',
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 42,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -2,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class _AccountGate extends StatelessWidget {
+  const _AccountGate({required this.client});
+
+  final SupabaseClient? client;
+
+  @override
+  Widget build(BuildContext context) {
+    final accounts = client;
+    if (accounts == null) return const AccountAccessPage();
+    return StreamBuilder<AuthState>(
+      stream: accounts.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final user = accounts.auth.currentSession?.user;
+        return user == null
+            ? AccountAccessPage(client: accounts)
+            : _ComparePage(key: ValueKey(user.id), accounts: accounts);
+      },
+    );
+  }
+}
+
+class _ComparePage extends StatefulWidget {
+  const _ComparePage({super.key, required this.accounts});
+  final SupabaseClient accounts;
+
+  @override
+  State<_ComparePage> createState() => _ComparePageState();
+}
+
+class _ComparePageState extends State<_ComparePage> {
+  _Tab destination = _Tab.home;
   late Future<List<Json>> catalogue;
   Future<Json>? result;
   Json? selectedPhone;
@@ -146,6 +287,72 @@ class _ComparePageState extends State<ComparePage> {
   Future<List<Json>> loadCatalogue() async =>
       (await readApi('variants') as List).cast<Json>();
 
+  AccountPhone? get _accountPhone {
+    final phone = selectedPhone;
+    if (phone == null) return null;
+    return (
+      variantId: phone['id'] as String,
+      issueId: selectedIssue?['id'] as String?,
+      name: phone['name'] as String,
+    );
+  }
+
+  Future<void> _openSavedPhone(AccountPhone saved) async {
+    List<Json> phones;
+    try {
+      phones = await catalogue;
+      final phone = phones
+          .where((entry) => entry['id'] == saved.variantId)
+          .firstOrNull;
+      if (phone == null ||
+          (saved.issueId != null &&
+              !(phone['issues'] as List).any(
+                (issue) => issue['id'] == saved.issueId,
+              ))) {
+        final query = Uri(
+          queryParameters: {'variant_id': saved.variantId},
+        ).query;
+        final savedEntry = (await readApi('variants?$query') as List)
+            .cast<Json>();
+        phones = [
+          ...savedEntry,
+          ...phones.where((entry) => entry['id'] != saved.variantId),
+        ];
+      }
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not load the phone catalogue.')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final phone = phones
+        .where((entry) => entry['id'] == saved.variantId)
+        .firstOrNull;
+    if (phone == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This phone is no longer in the catalogue.'),
+        ),
+      );
+      return;
+    }
+    final issue = (phone['issues'] as List)
+        .cast<Json>()
+        .where((entry) => entry['id'] == saved.issueId)
+        .firstOrNull;
+    if (issue == null && (phone['issues'] as List).isNotEmpty) {
+      await _pickDevice(phones, initialPhone: phone);
+      return;
+    }
+    setState(() {
+      choosePhone(phone, issue: issue);
+      destination = _Tab.compare;
+    });
+  }
+
   void choosePhone(Json phone, {required Json? issue}) {
     shortRepairLife = false;
     installedQuote = null;
@@ -154,52 +361,37 @@ class _ComparePageState extends State<ComparePage> {
     loadComparison();
   }
 
-  Future<void> _pickDevice(List<Json> phones) async {
-    final selection = await _showPanel<({Json phone, Json? issue})>(
-      context,
-      title: 'Phone and issue',
-      content: (_) => _DevicePicker(
+  Future<void> _pickDevice(
+    List<Json> phones, {
+    Json? initialPhone,
+    String? brand,
+    String? issueId,
+    bool edit = false,
+    _Tab target = _Tab.compare,
+  }) async {
+    final selection = await showModalBottomSheet<({Json phone, Json issue})>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: (_) => _DevicePicker(
         phones: phones,
-        phone: selectedPhone,
-        issue: selectedIssue,
+        phone: edit ? selectedPhone : initialPhone,
+        brand: brand,
+        issueId: edit ? (selectedIssue?['id'] as String?) : issueId,
       ),
     );
     if (!mounted || selection == null) return;
-    if (selection.phone == selectedPhone && selection.issue == selectedIssue) {
-      return;
-    }
-    setState(() => choosePhone(selection.phone, issue: selection.issue));
+    setState(() {
+      if (selection.phone != selectedPhone ||
+          selection.issue != selectedIssue) {
+        choosePhone(selection.phone, issue: selection.issue);
+      }
+      destination = target;
+    });
   }
 
-  Future<void> _editProfile() async {
-    var name = profileName;
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Display name'),
-        content: TextFormField(
-          initialValue: name,
-          autofocus: true,
-          maxLength: 40,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(labelText: 'Name'),
-          onChanged: (value) => name = value,
-          onFieldSubmitted: (value) => Navigator.pop(context, value.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, name.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (mounted && value != null) setState(() => profileName = value);
-  }
+  void _navigate(_Tab tab) => setState(() => destination = tab);
 
   void loadComparison() {
     final issue = selectedIssue;
@@ -274,6 +466,64 @@ class _ComparePageState extends State<ComparePage> {
     });
   }
 
+  Widget _buildShops() {
+    final phone = selectedPhone;
+    final issue = selectedIssue;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _PhotoHeader('mumbai-repair-shop.jpg', 'Shops in Mumbai'),
+        const SizedBox(height: 14),
+        FutureBuilder<List<Json>>(
+          future: catalogue,
+          builder: (context, snapshot) {
+            final phones = snapshot.data;
+            if (phones == null || phones.isEmpty)
+              return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: _IssuePhoto(issue?['id']),
+                  title: Text(phone?['name'] ?? 'Choose phone (optional)'),
+                  subtitle: Text(
+                    issue?['label'] ?? 'Match quotes to your phone',
+                  ),
+                  trailing: const Icon(Icons.expand_more),
+                  onTap: () =>
+                      _pickDevice(phones, edit: true, target: _Tab.shops),
+                ),
+              ),
+            );
+          },
+        ),
+        MumbaiShopFinder(
+          phone: phone?['name'],
+          issue: issue?['label'],
+          privacyUri: Uri.parse('$apiBase/shop-search.html'),
+          liveSearchAvailable: () async =>
+              (await readApi('nearby/status'))['live_search'] == true,
+          loadShops: (area, kind, coordinates) async {
+            final query = Uri(
+              queryParameters: {
+                'area': area,
+                'kind': kind,
+                if (phone != null) 'variant_id': phone['id'] as String,
+                if (issue != null) 'issue_id': issue['id'] as String,
+                if (coordinates != null) ...{
+                  'latitude': coordinates.lat.toStringAsFixed(3),
+                  'longitude': coordinates.lng.toStringAsFixed(3),
+                },
+              },
+            ).query;
+            return await readApi('nearby/shops?$query') as Json;
+          },
+        ),
+      ],
+    );
+  }
+
   Widget failure(VoidCallback retry) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -291,119 +541,95 @@ class _ComparePageState extends State<ComparePage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     drawer: NavigationDrawer(
-      selectedIndex: destination,
+      selectedIndex: destination.index,
       onDestinationSelected: (index) {
         Navigator.pop(context);
-        setState(() => destination = index);
+        _navigate(_Tab.values[index]);
       },
-      children: const [
-        Padding(
-          padding: EdgeInsets.fromLTRB(28, 18, 16, 16),
-          child: Text(
-            'FixFirst',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(26, 18, 16, 24),
+          child: _Wordmark(),
+        ),
+        for (final tab in _Tab.values)
+          NavigationDrawerDestination(
+            icon: Icon(tab.icon),
+            selectedIcon: Icon(tab.selectedIcon),
+            label: Text(tab.label),
           ),
-        ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.space_dashboard_outlined),
-          label: Text('Compare'),
-        ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.storefront_outlined),
-          label: Text('Find shops'),
-        ),
-        NavigationDrawerDestination(
-          icon: Icon(Icons.person_outline),
-          label: Text('My profile'),
-        ),
       ],
     ),
     appBar: AppBar(
-      title: const Text(
-        'FixFirst',
-        style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -.7),
-      ),
+      toolbarHeight: 66,
+      title: const _Wordmark(),
       titleSpacing: 0,
+      actions: [
+        IconButton.filledTonal(
+          tooltip: 'My profile',
+          onPressed: () => _navigate(_Tab.profile),
+          icon: const Icon(Icons.person_outline_rounded),
+        ),
+        const SizedBox(width: 14),
+      ],
     ),
-    bottomNavigationBar: destination == 2
-        ? null
-        : NavigationBar(
-            selectedIndex: destination,
-            onDestinationSelected: (index) =>
-                setState(() => destination = index),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.space_dashboard_outlined),
-                selectedIcon: Icon(Icons.space_dashboard),
-                label: 'Compare',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.storefront_outlined),
-                selectedIcon: Icon(Icons.storefront),
-                label: 'Find shops',
-              ),
-            ],
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: destination.index,
+      onDestinationSelected: (index) => _navigate(_Tab.values[index]),
+      destinations: [
+        for (final tab in _Tab.values)
+          NavigationDestination(
+            icon: Icon(tab.icon),
+            selectedIcon: Icon(tab.selectedIcon),
+            label: tab.label,
           ),
+      ],
+    ),
     body: SafeArea(
       child: ListView(
         key: PageStorageKey(destination),
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 860),
+              constraints: const BoxConstraints(maxWidth: 720),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (destination == 1) ...[
-                    Text(
-                      'Find shops in Mumbai',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
+                  if (destination == _Tab.profile) ...[
+                    const _PhotoHeader('repair-workbench.jpg', 'My profile'),
                     const SizedBox(height: 14),
-                  ],
-                  if (destination == 2) ...[
-                    Text(
-                      'My profile',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 12),
                     Card(
                       margin: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          ListTile(
-                            leading: const _CompareIcon(
-                              Icons.person_outline,
-                              branded: true,
-                            ),
-                            title: Text(
-                              profileName.isEmpty ? 'Guest' : profileName,
-                            ),
-                            subtitle: const Text('Demo profile'),
-                            trailing: IconButton(
-                              tooltip: 'Edit display name',
-                              onPressed: _editProfile,
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                          ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: const _CompareIcon(
-                              Icons.smartphone_outlined,
-                            ),
-                            title: const Text('My phone'),
-                            subtitle: Text(
-                              selectedPhone?['name'] as String? ??
-                                  'Choose your phone',
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => setState(() => destination = 0),
-                          ),
-                        ],
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: AccountPanel(
+                          client: widget.accounts,
+                          apiBase: apiBase,
+                          selectedPhone: _accountPhone,
+                          onOpenPhone: _openSavedPhone,
+                        ),
                       ),
                     ),
-                  ] else
+                    if (selectedPhone case final phone?) ...[
+                      const SizedBox(height: 14),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          leading: _IssuePhoto(selectedIssue?['id']),
+                          title: Text(phone['name']),
+                          subtitle: const Text('Resume comparison'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _navigate(_Tab.compare),
+                        ),
+                      ),
+                    ],
+                  ] else if (destination == _Tab.shops)
+                    _buildShops()
+                  else
                     FutureBuilder<List<Json>>(
                       future: catalogue,
                       builder: (context, snapshot) {
@@ -419,46 +645,32 @@ class _ComparePageState extends State<ComparePage> {
                         if (phones.isEmpty)
                           return const Text('No supported phones yet.');
                         final phone = selectedPhone;
-                        if (phone == null) {
-                          return Card(
-                            margin: EdgeInsets.zero,
-                            child: Padding(
-                              padding: const EdgeInsets.all(22),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const _CompareIcon(
-                                    Icons.smartphone_outlined,
-                                    branded: true,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Text(
-                                    'Choose your phone',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.headlineSmall,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  const Text(
-                                    'Pick your model and what needs fixing.',
-                                  ),
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    onPressed: () => _pickDevice(phones),
-                                    icon: const Icon(Icons.arrow_forward),
-                                    label: const Text('Select phone'),
-                                  ),
-                                ],
-                              ),
+                        if (destination == _Tab.home) {
+                          return _Home(
+                            phones: phones,
+                            currentPhone: phone,
+                            onCompare: () => _navigate(_Tab.compare),
+                            onShops: () => _navigate(_Tab.shops),
+                            onPick: ({brand, issueId}) => _pickDevice(
+                              phones,
+                              brand: brand,
+                              issueId: issueId,
                             ),
+                          );
+                        }
+                        if (phone == null) {
+                          return _StartSelection(
+                            onPick: () => _pickDevice(phones),
                           );
                         }
                         final deviceButton = Card(
                           margin: EdgeInsets.zero,
                           child: ListTile(
-                            leading: const _CompareIcon(
-                              Icons.smartphone_outlined,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
                             ),
+                            leading: _IssuePhoto(selectedIssue?['id']),
                             title: Text(phone['name']),
                             subtitle: Text(
                               selectedIssue?['label'] as String? ??
@@ -468,49 +680,13 @@ class _ComparePageState extends State<ComparePage> {
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            onTap: () => _pickDevice(phones),
+                            onTap: () => _pickDevice(
+                              phones,
+                              edit: true,
+                              target: destination,
+                            ),
                           ),
                         );
-                        if (destination == 1) {
-                          final issue = selectedIssue;
-                          if (issue == null) {
-                            return const Text(
-                              'Select a phone and issue on Compare to find shops.',
-                            );
-                          }
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              deviceButton,
-                              const SizedBox(height: 12),
-                              MumbaiShopFinder(
-                                phone: phone['name'],
-                                issue: issue['label'],
-                                privacyUri: Uri.parse(
-                                  '$apiBase/shop-search.html',
-                                ),
-                                loadShops: (area, kind, coordinates) async {
-                                  final query = Uri(
-                                    queryParameters: {
-                                      'area': area,
-                                      'kind': kind,
-                                      'variant_id': phone['id'] as String,
-                                      'issue_id': issue['id'] as String,
-                                      if (coordinates != null) ...{
-                                        'latitude': coordinates.lat
-                                            .toStringAsFixed(3),
-                                        'longitude': coordinates.lng
-                                            .toStringAsFixed(3),
-                                      },
-                                    },
-                                  ).query;
-                                  return await readApi('nearby/shops?$query')
-                                      as Json;
-                                },
-                              ),
-                            ],
-                          );
-                        }
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -604,121 +780,6 @@ Future<T?> _showPanel<T>(
   ),
 );
 
-class _DevicePicker extends StatefulWidget {
-  const _DevicePicker({
-    required this.phones,
-    required this.phone,
-    required this.issue,
-  });
-
-  final List<Json> phones;
-  final Json? phone;
-  final Json? issue;
-
-  @override
-  State<_DevicePicker> createState() => _DevicePickerState();
-}
-
-class _DevicePickerState extends State<_DevicePicker> {
-  late Json? _phone = widget.phone;
-  late String? _brand = widget.phone?['brand'] as String?;
-  late Json? _issue = widget.issue;
-
-  void _choosePhone(Json phone) => setState(() {
-    if (phone == _phone) return;
-    _phone = phone;
-    _issue = null;
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final brand = _brand;
-    final selectedPhone = _phone;
-    final brands =
-        widget.phones.map((phone) => phone['brand'] as String).toSet().toList()
-          ..sort();
-    final issues = (selectedPhone?['issues'] as List? ?? []).cast<Json>();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownMenu<String>(
-          expandedInsets: EdgeInsets.zero,
-          leadingIcon: const Icon(Icons.business_outlined),
-          label: const Text('Brand'),
-          initialSelection: brand,
-          dropdownMenuEntries: [
-            for (final value in brands)
-              DropdownMenuEntry(value: value, label: value),
-          ],
-          onSelected: (value) {
-            if (value != null && value != brand) {
-              setState(() {
-                _brand = value;
-                _phone = null;
-                _issue = null;
-              });
-            }
-          },
-        ),
-        const SizedBox(height: 12),
-        DropdownMenu<Json>(
-          key: ValueKey(brand),
-          expandedInsets: EdgeInsets.zero,
-          leadingIcon: const Icon(Icons.smartphone_outlined),
-          label: const Text('Phone and storage'),
-          initialSelection: _phone,
-          enabled: brand != null,
-          enableFilter: true,
-          requestFocusOnTap: true,
-          dropdownMenuEntries: [
-            for (final phone in widget.phones)
-              if (phone['brand'] == brand)
-                DropdownMenuEntry(value: phone, label: phone['name']),
-          ],
-          onSelected: (phone) {
-            if (phone != null) _choosePhone(phone);
-          },
-        ),
-        const SizedBox(height: 18),
-        Text(
-          'What needs fixing?',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 6),
-        if (selectedPhone == null)
-          const Text('Select a phone to see its issues.')
-        else if (issues.isEmpty)
-          const Text('No supported issues for this phone.')
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final issue in issues)
-                ChoiceChip(
-                  label: Text(issue['label']),
-                  selected: _issue == issue,
-                  onSelected: (_) => setState(() => _issue = issue),
-                ),
-            ],
-          ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed:
-              selectedPhone == null || (issues.isNotEmpty && _issue == null)
-              ? null
-              : () => Navigator.pop(context, (
-                  phone: selectedPhone,
-                  issue: _issue,
-                )),
-          icon: const Icon(Icons.check),
-          label: const Text('Apply selection'),
-        ),
-      ],
-    );
-  }
-}
-
 class _CompareIcon extends StatelessWidget {
   const _CompareIcon(this.icon, {this.branded = false});
 
@@ -730,11 +791,11 @@ class _CompareIcon extends StatelessWidget {
     width: 38,
     height: 38,
     decoration: BoxDecoration(
-      color: branded ? pine : const Color(0xffe9f1e8),
+      color: branded ? pine : _tintedSurface,
       borderRadius: BorderRadius.circular(12),
     ),
     alignment: Alignment.center,
-    child: Icon(icon, size: 20, color: branded ? Colors.white : pine),
+    child: Icon(icon, size: 20, color: branded ? _onPine : pine),
   );
 }
 
@@ -776,6 +837,10 @@ class ComparisonView extends StatelessWidget {
     final leading = leadingKinds.length == 1
         ? byKind[leadingKinds.single]
         : null;
+    final missing = names.entries
+        .where((entry) => !byKind.containsKey(entry.key))
+        .map((entry) => entry.value)
+        .join(', ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -788,34 +853,46 @@ class ComparisonView extends StatelessWidget {
         const SizedBox(height: 18),
         Text('Upfront prices', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),
-        LayoutBuilder(
-          builder: (context, box) {
-            final stacked =
-                box.maxWidth < 305 ||
-                MediaQuery.textScalerOf(context).scale(14) > 16.8;
-            final tiles = [
-              for (final kind in names.keys)
-                _PriceOption(
-                  kind: kind,
-                  price: byKind[kind],
-                  component: kind == 'repair'
-                      ? data['component'] as String?
-                      : null,
-                  stacked: stacked,
+        if (byKind.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, box) {
+              final stacked =
+                  byKind.length == 1 ||
+                  box.maxWidth < 305 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 16.8;
+              final tiles = [
+                for (final kind in names.keys.where(byKind.containsKey))
+                  _PriceOption(
+                    kind: kind,
+                    price: byKind[kind],
+                    component: kind == 'repair'
+                        ? data['component'] as String?
+                        : null,
+                    stacked: stacked,
+                  ),
+              ];
+              if (stacked) {
+                return Column(spacing: 8, children: tiles);
+              }
+              return IntrinsicHeight(
+                child: Row(
+                  spacing: 8,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [for (final tile in tiles) Expanded(child: tile)],
                 ),
-            ];
-            if (stacked) {
-              return Column(spacing: 8, children: tiles);
-            }
-            return IntrinsicHeight(
-              child: Row(
-                spacing: 8,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final tile in tiles) Expanded(child: tile)],
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
+        if (missing.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Prices not on file · $missing',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: _muted),
+            ),
+          ),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -837,14 +914,19 @@ class ComparisonView extends StatelessWidget {
           margin: EdgeInsets.zero,
           child: ListTile(
             leading: const _CompareIcon(Icons.fact_check_outlined),
-            title: const Text('Evidence & examples'),
+            title: const Text('Parts & sources'),
+            subtitle: parts.isEmpty
+                ? null
+                : Text(
+                    "Part only · ${formatPaise(parts.first['price_paise'])} before installation",
+                  ),
             trailing: const Icon(Icons.chevron_right),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
             ),
             onTap: () => _showPanel<void>(
               context,
-              title: 'Evidence & examples',
+              title: 'Parts & sources',
               content: (context) => _buildEvidence(context, parts),
             ),
           ),
@@ -947,10 +1029,9 @@ class ComparisonView extends StatelessWidget {
                 ),
             ],
           ),
-        if ((data['published_prices'] as List? ?? []).isEmpty ||
-            (data['options'] as List).any(
-              (option) => option['price_paise'] != null,
-            ))
+        if ((data['options'] as List).any(
+          (option) => option['price_paise'] != null,
+        ))
           ExpansionTile(
             key: PageStorageKey('$phone:$issue:example'),
             title: const Text('View the illustrative comparison'),
@@ -1004,7 +1085,7 @@ class ComparisonView extends StatelessWidget {
         const SizedBox(height: 20),
         DecoratedBox(
           decoration: BoxDecoration(
-            color: const Color(0xffdeeee2),
+            color: _tintedSurface,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Padding(
@@ -1054,8 +1135,8 @@ class ComparisonView extends StatelessWidget {
 
   TableRow _row(List<String> labels, {bool header = false}) => TableRow(
     decoration: BoxDecoration(
-      color: header ? pine : Colors.white,
-      border: const Border(bottom: BorderSide(color: Color(0xffdbe3dc))),
+      color: header ? _tintedSurface : _surface,
+      border: const Border(bottom: BorderSide(color: _line)),
     ),
     children: [
       for (final label in labels)
@@ -1065,7 +1146,7 @@ class ComparisonView extends StatelessWidget {
             label,
             style: TextStyle(
               fontSize: 15,
-              color: header ? Colors.white : const Color(0xff193127),
+              color: _ink,
               fontWeight: header ? FontWeight.bold : FontWeight.w500,
             ),
           ),
@@ -1188,9 +1269,9 @@ class _DecisionSummary extends StatelessWidget {
 }
 
 const _optionColors = {
-  'repair': (Color(0xffe1efde), Color(0xff295b37)),
-  'refurbished': (Color(0xffe1ebf9), Color(0xff2c4e80)),
-  'new': (Color(0xfff7ebd7), Color(0xff76501f)),
+  'repair': (Color(0xff244638), Color(0xff99e2b8)),
+  'refurbished': (Color(0xff273950), Color(0xffabcaff)),
+  'new': (Color(0xff453623), Color(0xffffd39c)),
 };
 
 class _PriceOption extends StatelessWidget {
@@ -1232,7 +1313,7 @@ class _PriceOption extends StatelessWidget {
       title: label,
       content: (context) => _buildDetails(context, offer),
     );
-    const arrow = Icon(Icons.chevron_right, size: 17, color: Color(0xff536457));
+    const arrow = Icon(Icons.chevron_right, size: 17, color: _muted);
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -1268,9 +1349,7 @@ class _PriceOption extends StatelessWidget {
                     Text(
                       amount,
                       style: text.titleMedium?.copyWith(
-                        color: unavailable
-                            ? const Color(0xff536457)
-                            : foreground,
+                        color: unavailable ? _muted : foreground,
                         letterSpacing: -.4,
                       ),
                     ),

@@ -8,3 +8,5 @@
 **/build
 **/*.sqlite3
 frontend/android
+backend/data_review
+fixfirst-data-collection-checklist.csv
