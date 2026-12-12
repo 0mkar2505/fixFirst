@@ -21,7 +21,7 @@ class SourceLink extends StatelessWidget {
   Widget build(BuildContext context) => Link(
     uri: uri,
     target: LinkTarget.blank,
-    builder: (context, followLink) => OutlinedButton.icon(
+    builder: (context, followLink) => TextButton.icon(
       onPressed: followLink,
       icon: Icon(icon, size: 18),
       label: Text(label),
@@ -87,8 +87,16 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
     }
   }
 
-  void search() =>
-      setState(() => results = widget.loadShops(area, kind, coordinates));
+  void search() {
+    setState(() {
+      results = widget.loadShops(area, kind, coordinates);
+    });
+  }
+
+  void _selectKind(String value) => setState(() {
+    kind = value;
+    results = null;
+  });
 
   Future<void> useLocation() async {
     setState(() {
@@ -178,77 +186,95 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Find shops in Mumbai',
-          style: text.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Search by neighbourhood or PIN code for a repair quote or refurbished phone.',
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: areaInput,
-          enabled: !locating,
-          maxLength: 60,
-          textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            labelText: 'Neighbourhood or PIN code',
-            hintText: 'Andheri or 400058',
-            prefixIcon: Icon(Icons.location_on_outlined),
-            counterText: '',
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: areaInput,
+                  enabled: !locating,
+                  maxLength: 60,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    labelText: 'Neighbourhood or PIN code',
+                    hintText: 'Andheri or 400058',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                      tooltip: 'Use my location',
+                      onPressed: locating ? null : useLocation,
+                      icon: locating
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location),
+                    ),
+                    counterText: '',
+                  ),
+                  onSubmitted: (_) => search(),
+                  onChanged: (value) => setState(() {
+                    area = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+                    coordinates = null;
+                    locationMessage = null;
+                    results = null;
+                  }),
+                ),
+                if (locationMessage case final String message)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Semantics(liveRegion: true, child: Text(message)),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ChoiceChip(
+                      avatar: const Icon(Icons.build_outlined, size: 16),
+                      label: const Text('Repair'),
+                      selected: kind == 'repair',
+                      showCheckmark: false,
+                      onSelected: (_) => _selectKind('repair'),
+                    ),
+                    ChoiceChip(
+                      avatar: const Icon(Icons.storefront_outlined, size: 16),
+                      label: const Text('Refurbished'),
+                      selected: kind == 'refurbished',
+                      showCheckmark: false,
+                      onSelected: (_) => _selectKind('refurbished'),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: locating ? null : search,
+                      icon: const Icon(Icons.search),
+                      label: const Text('Search shops'),
+                    ),
+                    Link(
+                      uri: mapsSearch(
+                        kind == 'repair'
+                            ? 'phone repair $device ${widget.issue} near $location'
+                            : 'refurbished phone stores $device near $location',
+                      ),
+                      target: LinkTarget.blank,
+                      builder: (context, followLink) => OutlinedButton.icon(
+                        onPressed: followLink,
+                        icon: const Icon(Icons.map_outlined),
+                        label: const Text('Open Maps'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          onSubmitted: (_) => search(),
-          onChanged: (value) => setState(() {
-            area = value.trim().replaceAll(RegExp(r'\s+'), ' ');
-            coordinates = null;
-            locationMessage = null;
-            results = null;
-          }),
-        ),
-        if (locationMessage case final String message)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Semantics(liveRegion: true, child: Text(message)),
-          ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ChoiceChip(
-              label: const Text('Repair'),
-              selected: kind == 'repair',
-              onSelected: (_) => setState(() {
-                kind = 'repair';
-                results = null;
-              }),
-            ),
-            ChoiceChip(
-              label: const Text('Refurbished'),
-              selected: kind == 'refurbished',
-              onSelected: (_) => setState(() {
-                kind = 'refurbished';
-                results = null;
-              }),
-            ),
-            FilledButton.icon(
-              onPressed: locating ? null : search,
-              icon: const Icon(Icons.search),
-              label: const Text('Search shops'),
-            ),
-            OutlinedButton.icon(
-              onPressed: locating ? null : useLocation,
-              icon: const Icon(Icons.my_location),
-              label: Text(locating ? 'Getting location…' : 'Use my location'),
-            ),
-            SourceLink(
-              uri: widget.privacyUri,
-              label: 'Search terms and privacy',
-              icon: Icons.info_outline,
-            ),
-          ],
         ),
         if (results != null)
           Padding(
@@ -269,7 +295,7 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
                 final data = snapshot.requireData;
                 if (data['status'] == 'unconfigured') {
                   return const Text(
-                    'In-app shop search requires a Places key. The branch directory and Maps links are available below.',
+                    'Live results are unavailable. Try Maps or the branch directory.',
                   );
                 }
                 final shops = (data['shops'] as List)
@@ -283,29 +309,14 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
               },
             ),
           ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            SourceLink(
-              uri: mapsSearch(
-                'phone repair $device ${widget.issue} near $location',
-              ),
-              label: 'Repair shops in Maps',
-              icon: Icons.build_outlined,
-            ),
-            SourceLink(
-              uri: mapsSearch(
-                'refurbished phone stores $device near $location',
-              ),
-              label: 'Refurbished shops in Maps',
-              icon: Icons.storefront_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text('Pilot branch directory', style: text.titleMedium),
+        const SizedBox(height: 18),
+        Text('Branch directory', style: text.titleLarge),
+        if (matches.isNotEmpty)
+          Text(
+            'Call to confirm stock or request a quote.',
+            style: text.bodySmall,
+          ),
+        const SizedBox(height: 8),
         if (matches.isEmpty)
           const Text(
             'No branches in this pilot list match your search. Use Google Maps to look for more shops.',
@@ -314,45 +325,42 @@ class _MumbaiShopFinderState extends State<MumbaiShopFinder> {
           for (final branch in matches)
             Card(
               margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      branch.name,
-                      style: text.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+              clipBehavior: Clip.antiAlias,
+              child: Link(
+                uri: Uri.parse(branch.source),
+                target: LinkTarget.blank,
+                builder: (context, openStore) => ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Theme.of(
+                      context,
+                    ).colorScheme.primaryContainer,
+                    child: const Icon(Icons.storefront_outlined, size: 20),
+                  ),
+                  title: Text(branch.name, style: text.titleMedium),
+                  subtitle: Text('${branch.address} · ${branch.pin}'),
+                  onTap: openStore,
+                  trailing: Link(
+                    uri: mapsSearch(
+                      '${branch.name}, ${branch.address}, Mumbai ${branch.pin}',
                     ),
-                    Text('${branch.address} · ${branch.pin}'),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Call to check stock or request a repair quote.',
+                    target: LinkTarget.blank,
+                    builder: (context, openMap) => IconButton(
+                      tooltip: 'Open ${branch.name} in Maps',
+                      onPressed: openMap,
+                      icon: const Icon(Icons.directions_outlined),
                     ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        SourceLink(
-                          uri: Uri.parse(branch.source),
-                          label: 'Store details',
-                          icon: Icons.storefront_outlined,
-                        ),
-                        SourceLink(
-                          uri: mapsSearch(
-                            '${branch.name}, ${branch.address}, Mumbai ${branch.pin}',
-                          ),
-                          label: 'Open in Maps',
-                          icon: Icons.map_outlined,
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SourceLink(
+            uri: widget.privacyUri,
+            label: 'Search terms and privacy',
+            icon: Icons.info_outline,
+          ),
+        ),
       ],
     );
   }
