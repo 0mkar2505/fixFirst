@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+**/.venv
+**/.dart_tool
+**/.pytest_cache
+**/__pycache__
+**/build
+**/*.sqlite3
+frontend/android
